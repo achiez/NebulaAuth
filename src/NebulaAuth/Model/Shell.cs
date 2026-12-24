@@ -54,15 +54,9 @@ public static class Shell
     /// </summary>
     public static async Task InitializeAccounts()
     {
-        try
-        {
-            await TimeAligner.AlignTimeAsync();
-        }
-        catch (Exception ex)
-        {
-            Logger.Error(ex, "Failed to align time with Steam");
-            TimeAligner.SetTimeDifference(0);
-        }
+        // Align with Steam time in the background so startup never blocks on network latency or DNS/Steam stalls;
+        // local UTC is used until alignment finishes, and explicit Steam API calls await the same in-flight task.
+        _ = AlignTimeInBackgroundAsync();
 
         var threads = Environment.ProcessorCount > 0 ? Environment.ProcessorCount : 1;
         await Storage.Initialize(threads);
@@ -78,6 +72,19 @@ public static class Shell
         _ = LinksManager.FetchAsync();
 
         ExtensionsLogger.LogDebug("Application started");
+    }
+
+    private static async Task AlignTimeInBackgroundAsync()
+    {
+        try
+        {
+            await TimeAligner.AlignTimeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error(ex, "Failed to align time with Steam");
+            TimeAligner.SetTimeDifference(0);
+        }
     }
 
     /// <summary>A copy of the account list that is safe to read from any thread.</summary>

@@ -16,7 +16,8 @@ public static class SteamMobileConfirmationsApi
     public static async Task<IEnumerable<Confirmation>> GetConfirmations(HttpClient client, MobileData data,
         SteamId steamId, CancellationToken cancellationToken = default)
     {
-        var nvc = GetConfirmationKvp(steamId, data.DeviceId, data.IdentitySecret, "list");
+        var time = await TimeAligner.GetSteamTimeAsync(cancellationToken);
+        var nvc = GetConfirmationKvp(steamId, data.DeviceId, data.IdentitySecret, time, "list");
 
         var req = new Uri(Routes.CONF_LIST + nvc.ToQueryString());
         var reqMsg = new HttpRequestMessage(HttpMethod.Get, req);
@@ -48,7 +49,8 @@ public static class SteamMobileConfirmationsApi
     {
         var op = confirm ? "allow" : "cancel";
 
-        var query = GetConfirmationKvp(steamId, data.DeviceId, data.IdentitySecret, op).ToList();
+        var time = await TimeAligner.GetSteamTimeAsync(cancellationToken);
+        var query = GetConfirmationKvp(steamId, data.DeviceId, data.IdentitySecret, time, op).ToList();
 
         var id = confirmation.Id.ToString();
         var key = confirmation.Nonce.ToString();
@@ -70,7 +72,8 @@ public static class SteamMobileConfirmationsApi
         SteamId steamId, MobileData data, bool confirm, CancellationToken cancellationToken = default)
     {
         var op = confirm ? "allow" : "cancel";
-        var query = GetConfirmationKvp(steamId, data.DeviceId, data.IdentitySecret, op).ToList();
+        var time = await TimeAligner.GetSteamTimeAsync(cancellationToken);
+        var query = GetConfirmationKvp(steamId, data.DeviceId, data.IdentitySecret, time, op).ToList();
         query.Insert(0, new KeyValuePair<string, string>("op", op));
         var list = confirmations.ToList();
         foreach (var confirmation in list)
@@ -88,9 +91,8 @@ public static class SteamMobileConfirmationsApi
     }
 
     internal static IEnumerable<KeyValuePair<string, string>> GetConfirmationKvp(SteamId steamId, string deviceId,
-        string identitySecret, string tag = "conf")
+        string identitySecret, long time, string tag = "conf")
     {
-        var time = TimeAligner.GetSteamTime();
         var hash = EncryptionHelper.GenerateConfirmationHash(time, identitySecret, tag);
         return
         [

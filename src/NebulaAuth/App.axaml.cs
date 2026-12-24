@@ -4,12 +4,13 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
-using Avalonia.Platform;
-using Avalonia.Threading;
+using Avalonia.VisualTree;
+using NebulaAuth.Converters.Background;
 using NebulaAuth.Core;
 using NebulaAuth.Core.Browser;
 using NebulaAuth.Model;
@@ -37,12 +38,36 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            // Support full application exit via Ctrl+Q (Cmd+Q on macOS) from any interactive window
+            InputElement.KeyDownEvent.AddClassHandler<Window>(OnWindowQuitShortcut, RoutingStrategies.Tunnel);
             // Nothing may close the app while only the splash (or no window) is shown
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             _ = StartupAsync(desktop);
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private static void OnWindowQuitShortcut(Window window, KeyEventArgs e)
+    {
+        if (e.Handled) return;
+        var commandModifiers = (window.GetPlatformSettings() ?? Current?.PlatformSettings)
+            ?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
+        if (e.KeyModifiers != commandModifiers) return;
+        // Match logical Q (respects QWERTY/AZERTY/Dvorak) and physical Q when a non-Latin layout (e.g. Cyrillic)
+        // maps the key to Key.None on X11.
+        if (e.Key != Key.Q && !(e.Key == Key.None && e.PhysicalKey == PhysicalKey.Q)) return;
+
+        if (AppHost.MainWindow != null)
+        {
+            e.Handled = true;
+            TrayManager.ExitApplication();
+        }
+        else if (window.ShowActivated)
+        {
+            e.Handled = true;
+            window.Close();
+        }
     }
 
     private void AboutMenu_Click(object? sender, EventArgs e)
@@ -53,18 +78,13 @@ public partial class App : Application
 
     private static async Task StartupAsync(IClassicDesktopStyleApplicationLifetime desktop)
     {
-        Window? splashScreen = null;
+        var splash = new StartupSplash();
         try
         {
-            splashScreen = CreateSplashScreen();
-            splashScreen.Show();
-            // Let the splash render before the (partly synchronous) initialization starts
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-
             if (DataRoot.TranslocatedApp is { } translocatedApp)
             {
-                await ShowTranslocationAsync(splashScreen, translocatedApp);
-                splashScreen.Close();
+                await ShowTranslocationAsync(splash, translocatedApp);
+                splash.Close();
                 desktop.Shutdown();
                 return;
             }
@@ -77,27 +97,30 @@ public partial class App : Application
             // One process per data folder: a second one must not touch the storage (nor the settings / logs)
             if (!DataRootLock.AcquireForProcess(DataRoot.Path))
             {
-                await ShowAlreadyRunningAsync(splashScreen);
-                splashScreen.Close();
+                await ShowAlreadyRunningAsync(splash);
+                splash.Close();
                 desktop.Shutdown(ALREADY_RUNNING_EXIT_CODE);
                 return;
             }
 
+            splash.Schedule();
             Shell.InitializeBase();
+            // Decode the configured background image off the UI thread while storage and accounts initialize
+            BackgroundSourceConverter.Preload(Settings.Instance.BackgroundMode);
             // Readable "Copy mafile" copies of an encrypted storage left by the previous run
             DecryptedMafileClipboard.SweepLeftovers();
             // Embedded browser profile folders left by a crash are removed before any browser can be opened
             SteamBrowser.Initialize();
             // The storage is unlocked and reconciled before any mafile is read (accounts, MAAC, proxies)
-            switch (await StartupStorage.OpenAsync(splashScreen))
+            switch (await StartupStorage.OpenAsync(splash))
             {
                 case StorageOpenResult.Cancelled:
                     Shell.Logger.Info("Master password prompt cancelled: exit");
-                    splashScreen.Close();
+                    splash.Close();
                     desktop.Shutdown();
                     return;
                 case StorageOpenResult.Failed:
-                    splashScreen.Close();
+                    splash.Close();
                     desktop.Shutdown(1);
                     return;
             }
@@ -110,17 +133,21 @@ public partial class App : Application
             desktop.Exit += (_, _) => NebulaLinkHost.Shutdown();
             var mainWindow = new MainWindow();
             desktop.MainWindow = mainWindow;
+            // Close any splash before mapping MainWindow and forward the FreeDesktop launch token so compositors
+            // with focus-stealing prevention (GNOME Wayland / XWayland) raise and focus MainWindow cleanly.
+            splash.Close();
+            LinuxStartupNotification.ApplyBeforeShow(mainWindow);
             mainWindow.Show();
+            mainWindow.Activate();
             // Hidden-to-tray main window is not closed, so the app keeps running until MainWindow closes or Exit
             desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
-            splashScreen.Close();
             // Files of the storage folders that were not loaded or not converted to the current mode (snackbar + badge)
             StartupStorage.NotifySkippedFilesIfAny();
             DebugOnStarted();
         }
         catch (Exception ex)
         {
-            await FailStartupAsync(desktop, splashScreen, ex);
+            await FailStartupAsync(desktop, splash, ex);
         }
     }
 
@@ -131,7 +158,7 @@ public partial class App : Application
     ///     running instance owns the data folder: its settings.json is only read (language, theme), never written; without
     ///     it the system language is used.
     /// </summary>
-    private static async Task ShowAlreadyRunningAsync(Window splashScreen)
+    private static async Task ShowAlreadyRunningAsync(StartupSplash splash)
     {
         InitUiWithoutSettings();
         // Loading existing settings only reads the file (a missing file would be created: not touched then)
@@ -143,7 +170,7 @@ public partial class App : Application
         });
         BestEffort(() => LogManager.GetLogger("Logger")
             .Warn("Not started: another NebulaAuth process uses the data folder {dataRoot}", DataRoot.Path));
-        splashScreen.Hide();
+        splash.Pause();
         var message = LocManager.GetOrDefault(
                           "NebulaAuth is already running with this data folder. Switch to the open NebulaAuth window (it may be minimized to the tray). Two copies of the program can't use the same accounts at the same time.",
                           "DataFolderDialog", "AlreadyRunning") + Environment.NewLine + Environment.NewLine +
@@ -164,19 +191,21 @@ public partial class App : Application
     ///     macOS runs a translocated copy of the app: no data folder is used (anything next to the temporary copy is not
     ///     the user's folder). Explains how to move the app; the app exits when the window closes.
     /// </summary>
-    private static async Task ShowTranslocationAsync(Window splashScreen, string appPath)
+    private static async Task ShowTranslocationAsync(StartupSplash splash, string appPath)
     {
         InitUiWithoutSettings();
         Shell.Logger.Warn("Not started: {rule}", DataRoot.Rule);
-        splashScreen.Hide();
+        splash.Pause();
         var window = new TranslocationWindow(appPath);
+        LinuxStartupNotification.ApplyBeforeShow(window);
         window.Show();
+        window.Activate();
         await window.Completion;
     }
 
     // Must never throw: the startup task is not observed, so an exception escaping from here would leave the process
     // running without any window (ShutdownMode is still OnExplicitShutdown)
-    private static async Task FailStartupAsync(IClassicDesktopStyleApplicationLifetime desktop, Window? splashScreen,
+    private static async Task FailStartupAsync(IClassicDesktopStyleApplicationLifetime desktop, StartupSplash splash,
         Exception ex)
     {
         try
@@ -185,7 +214,7 @@ public partial class App : Application
             // Logging can fail too (read-only log directory, broken config): it must not prevent the error message
             // ReSharper disable once ConditionalAccessQualifierIsNonNullableAccordingToAPIContract
             BestEffort(() => (Shell.Logger ?? LogManager.GetLogger("Logger")).Fatal(ex, "Application startup failed"));
-            BestEffort(() => splashScreen?.Close());
+            BestEffort(splash.Close);
 
             var msg = ex.ToString();
             if (ex is CantAlignTimeException)
@@ -243,37 +272,6 @@ public partial class App : Application
         }
     }
 
-    private static Window CreateSplashScreen()
-    {
-        var bitmap = new Bitmap(AssetLoader.Open(new Uri("avares://NebulaAuth/Theme/SplashScreen.png")));
-        var image = new Image {Source = bitmap, Stretch = Stretch.Uniform};
-        var window = new Window
-        {
-            Title = "NebulaAuth",
-            WindowDecorations = WindowDecorations.None,
-            SizeToContent = SizeToContent.WidthAndHeight,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen,
-            CanResize = false,
-            ShowInTaskbar = false,
-            Topmost = true,
-            Background = Brushes.Transparent,
-            TransparencyLevelHint = [WindowTransparencyLevel.Transparent],
-            Content = image
-        };
-
-        // One image pixel per screen pixel: the splash keeps the image's pixel size (384 px) on every display scaling
-        void FitToPixels()
-        {
-            var scaling = window.RenderScaling > 0 ? window.RenderScaling : 1;
-            image.Width = bitmap.PixelSize.Width / scaling;
-            image.Height = bitmap.PixelSize.Height / scaling;
-        }
-
-        FitToPixels();
-        window.ScalingChanged += (_, _) => FitToPixels();
-        return window;
-    }
-
     // Plain error window: the main window and its dialog host do not exist yet
     private static Task ShowStartupError(string message, string title = "Error")
     {
@@ -312,7 +310,9 @@ public partial class App : Application
         };
         okButton.Click += (_, _) => window.Close();
         window.Closed += (_, _) => tcs.TrySetResult();
+        LinuxStartupNotification.ApplyBeforeShow(window);
         window.Show();
+        window.Activate();
         return tcs.Task;
     }
 }

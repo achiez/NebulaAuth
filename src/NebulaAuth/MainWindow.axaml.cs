@@ -37,13 +37,16 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        // Apply theme and control locale before inflating XAML so MainWindow resolves the final resources once
+        // instead of re-evaluating the entire visual tree after construction.
+        ThemeManager.InitializeTheme(updateWindowIcon: false);
+        ControlsLocale.Initialize();
         InitializeComponent();
         DataContext = new MainVM();
         AppHost.RegisterMainWindow(this);
+        ThemeManager.ApplyCustomWindowIcon();
         DialogService.AttachHost(DialogHostInstance);
         TrayManager.InitializeTray(this);
-        ThemeManager.InitializeTheme();
-        ControlsLocale.Initialize();
         Title = Title + " " + Assembly.GetExecutingAssembly().GetName().Version?.ToString(3);
         UpdateManager.PendingUpdateDetected += OnPendingUpdateDetected;
         InitializeInput();

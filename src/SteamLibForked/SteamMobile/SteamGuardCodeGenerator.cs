@@ -22,9 +22,10 @@ public class SteamGuardCodeGenerator : ISteamGuardProvider
     }
 
 
-    public ValueTask<string> GetSteamGuardCode()
+    public async ValueTask<string> GetSteamGuardCode()
     {
-        return ValueTask.FromResult(GenerateCode());
+        var time = await TimeAligner.GetSteamTimeAsync().ConfigureAwait(false);
+        return GenerateCode(SharedSecret, time);
     }
 
     public string GenerateCode()
@@ -35,7 +36,7 @@ public class SteamGuardCodeGenerator : ISteamGuardProvider
 
     public static string GenerateCode(string sharedSecret)
     {
-        return GenerateCode(sharedSecret, TimeAligner.GetSteamTime());
+        return GenerateCode(sharedSecret, TimeAligner.GetSteamTimeImmediate());
     }
 
     public static string GenerateCode(string sharedSecret, long time)
@@ -81,11 +82,13 @@ public class SteamGuardCodeGenerator : ISteamGuardProvider
         return type == EAuthSessionGuardType.DeviceCode;
     }
 
-    public Task UpdateAuthSession(HttpClient authClient, ILoginConsumer loginConsumer, UpdateAuthSessionModel model,
+    public async Task UpdateAuthSession(HttpClient authClient, ILoginConsumer loginConsumer, UpdateAuthSessionModel model,
         CancellationToken cancellationToken = default)
     {
-        var code = GenerateCode();
+        var time = await TimeAligner.GetSteamTimeAsync(cancellationToken).ConfigureAwait(false);
+        var code = GenerateCode(SharedSecret, time);
         var req = AuthRequestHelper.CreateMobileCodeRequest(code, model.ClientId, model.SteamId);
-        return AuthenticationServiceApi.UpdateAuthSessionWithSteamGuardCode(authClient, req, cancellationToken);
+        await AuthenticationServiceApi.UpdateAuthSessionWithSteamGuardCode(authClient, req, cancellationToken)
+            .ConfigureAwait(false);
     }
 }
