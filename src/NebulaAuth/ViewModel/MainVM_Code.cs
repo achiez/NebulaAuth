@@ -23,12 +23,25 @@ public partial class MainVM
     private void CreateCodeTimer()
     {
         CodeProgress = CalculateCodeProgress();
+        TimeAligner.TimeAligned += OnTimeAligned;
         _codeTimer = new Timer(UpdateCode, null, 0, 1000);
+    }
+
+    private void OnTimeAligned(int _)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            var remaining = CalculateCodeProgress();
+            CodeProgress = -1;
+            CodeProgress = remaining;
+            if (SelectedMafile == null) return;
+            Code = SteamGuardCodeGenerator.GenerateCode(SelectedMafile.SharedSecret);
+        }, DispatcherPriority.Normal);
     }
 
     private void UpdateCode(object? state = null)
     {
-        var currentTime = TimeAligner.GetSteamTime();
+        var currentTime = TimeAligner.GetSteamTimeImmediate();
         var untilChange = currentTime % 30;
         if (untilChange != 0) return;
 
@@ -45,7 +58,7 @@ public partial class MainVM
 
     private long CalculateCodeProgress()
     {
-        var currentTime = TimeAligner.GetSteamTime();
+        var currentTime = TimeAligner.GetSteamTimeImmediate();
         var untilChange = currentTime % 30;
         return 30 - untilChange;
     }

@@ -62,6 +62,7 @@ public static class ThemeManager
 
         var app = Application.Current;
         if (app == null) return;
+        if (string.Equals(CurrentTheme, themeName, StringComparison.Ordinal) && CurrentPalette != null) return;
 
         ThemePalette palette;
         try
@@ -92,7 +93,7 @@ public static class ThemeManager
     ///     Applies the theme from <see cref="Settings" /> and follows the icon color. <see cref="ApplyTheme" /> alone does
     ///     not touch the settings, so windows shown before the data folder is known (data folder choice) can use a palette.
     /// </summary>
-    public static void InitializeTheme()
+    public static void InitializeTheme(bool updateWindowIcon = true)
     {
         if (!_settingsSubscribed)
         {
@@ -101,6 +102,15 @@ public static class ThemeManager
         }
 
         ApplyTheme(Settings.Instance.GetTheme());
-        UpdateIcon();
+        if (updateWindowIcon) UpdateIcon();
+    }
+
+    /// <summary>
+    ///     Composes the colored taskbar dot onto the main window icon when <see cref="Settings.IconColor" /> is set.
+    ///     When null, the window already carries the plain lock icon from XAML.
+    /// </summary>
+    public static void ApplyCustomWindowIcon()
+    {
+        if (Settings.Instance.IconColor != null) UpdateIcon();
     }
 }

@@ -1,7 +1,5 @@
 using System;
 using System.Threading.Tasks;
-using Avalonia.Controls;
-using Avalonia.Threading;
 using NebulaAuth.Model;
 using NebulaAuth.Model.Mafiles.Protection;
 using NebulaAuth.View;
@@ -27,10 +25,11 @@ public enum StorageOpenResult
 /// </summary>
 public static partial class StartupStorage
 {
-    public static async Task<StorageOpenResult> OpenAsync(Window splashScreen)
+    public static async Task<StorageOpenResult> OpenAsync(StartupSplash splash)
     {
         var storage = MafileStorageService.Current;
         StorageStartupWindow? window = null;
+        var opened = false;
         try
         {
             try
@@ -40,7 +39,7 @@ public static partial class StartupStorage
             catch (StorageAccessException ex)
             {
                 Shell.Logger.Error(ex, "Storage state can't be read ({error})", ex.Error);
-                window = ShowWindow(splashScreen);
+                window = ShowWindow(splash);
                 return await ShowErrorAsync(window, ex);
             }
 
@@ -51,7 +50,7 @@ public static partial class StartupStorage
             if (debugUnlock != null) await debugUnlock;
             if (storage.RequiresUnlock && debugUnlock == null)
             {
-                window = ShowWindow(splashScreen);
+                window = ShowWindow(splash);
                 var unlocked = await UnlockAsync(window, storage);
                 if (unlocked != StorageOpenResult.Opened) return unlocked;
             }
@@ -60,7 +59,7 @@ public static partial class StartupStorage
             if (storage.Mode is StorageMode.Encrypting or StorageMode.Decrypting)
             {
                 // An interrupted enable / disable is finished before the app opens: show what is going on
-                window ??= ShowWindow(splashScreen);
+                window ??= ShowWindow(splash);
                 window.ViewModel.ShowProgress(storage.Mode);
                 progress = new Progress<StorageProgress>(window.ViewModel.ReportProgress);
                 DebugWrapProgress(ref progress);
@@ -72,7 +71,7 @@ public static partial class StartupStorage
                 Shell.Logger.Error("Storage mode change could not be finished ({failed} file(s)); retried on the next start",
                     result.Failed.Count);
                 // Told before the accounts open (not only in the skipped-files list)
-                window ??= ShowWindow(splashScreen);
+                window ??= ShowWindow(splash);
                 if (!await window.ViewModel.ShowUnfinishedAsync(storage.Mode, result.Failed))
                 {
                     Shell.Logger.Info("Unfinished storage mode change: the user quit");
@@ -82,6 +81,7 @@ public static partial class StartupStorage
             Task? debugAction = null;
             DebugStartupAction(storage, ref debugAction);
             if (debugAction != null) await debugAction;
+            opened = true;
             return StorageOpenResult.Opened;
         }
         finally
@@ -89,8 +89,7 @@ public static partial class StartupStorage
             if (window != null)
             {
                 window.CloseWindow();
-                splashScreen.Show();
-                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                if (opened) splash.Resume();
             }
         }
     }
@@ -113,13 +112,14 @@ public static partial class StartupStorage
 
     private const int SKIPPED_SNACKBAR_SECONDS = 10;
 
-    private static StorageStartupWindow ShowWindow(Window splashScreen)
+    private static StorageStartupWindow ShowWindow(StartupSplash splash)
     {
         // The main window (which applies the theme) does not exist yet
         ThemeManager.ApplyTheme(Settings.Instance.GetTheme());
-        splashScreen.Hide();
+        splash.Pause();
         var window = new StorageStartupWindow();
         window.Show();
+        window.Activate();
         return window;
     }
 

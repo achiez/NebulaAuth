@@ -37,7 +37,6 @@ public static class ThemeResources
     public static void Apply(Application app, ThemePalette palette, ThemeVariant variant)
     {
         var dark = variant == ThemeVariant.Dark;
-        Attach(app);
 
         // 1. Palette colors (Color values): swap a whole dictionary so resource consumers get one change notification
         var colors = new ResourceDictionary();
@@ -46,13 +45,9 @@ public static class ThemeResources
             colors[name + "Color"] = palette[name];
         }
 
-        var merged = app.Resources.MergedDictionaries;
-        var index = _colorDictionary == null ? -1 : merged.IndexOf(_colorDictionary);
-        if (index >= 0) merged[index] = colors;
-        else merged.Insert(0, colors);
-        _colorDictionary = colors;
-
-        // 2. Palette brushes + derived app brushes (instances are created once and recolored)
+        // 2. Palette brushes + derived app brushes (instances are created once and recolored).
+        // Populate BrushDictionary before attaching it on the first Apply so adding ~70 brushes triggers one
+        // resource notification instead of one per key.
         foreach (var name in ThemePalette.Names)
         {
             SetBrush(name + "Brush", palette[name]);
@@ -62,6 +57,14 @@ public static class ThemeResources
         {
             SetBrush(key, color);
         }
+
+        var merged = app.Resources.MergedDictionaries;
+        var index = _colorDictionary == null ? -1 : merged.IndexOf(_colorDictionary);
+        if (index >= 0) merged[index] = colors;
+        else merged.Insert(0, colors);
+        _colorDictionary = colors;
+
+        Attach(app);
 
         // 3. Semi/Ursa semantic tokens, recolored in place for the variant that is about to be used
         var semi = app.Styles.OfType<SemiTheme>().FirstOrDefault();
