@@ -109,6 +109,7 @@ public partial class App : Application
             // Close any splash before mapping MainWindow and forward the FreeDesktop launch token so compositors
             // with focus-stealing prevention (GNOME Wayland / XWayland) raise and focus MainWindow cleanly.
             splash.Close();
+            LinuxStartupNotification.ApplyBeforeShow(mainWindow);
             mainWindow.Show();
             mainWindow.Activate();
             // Hidden-to-tray main window is not closed, so the app keeps running until MainWindow closes or Exit
@@ -169,6 +170,7 @@ public partial class App : Application
         Shell.Logger.Warn("Not started: {rule}", DataRoot.Rule);
         splash.Pause();
         var window = new TranslocationWindow(appPath);
+        LinuxStartupNotification.ApplyBeforeShow(window);
         window.Show();
         window.Activate();
         await window.Completion;
@@ -281,6 +283,7 @@ public partial class App : Application
         };
         okButton.Click += (_, _) => window.Close();
         window.Closed += (_, _) => tcs.TrySetResult();
+        LinuxStartupNotification.ApplyBeforeShow(window);
         window.Show();
         window.Activate();
         return tcs.Task;

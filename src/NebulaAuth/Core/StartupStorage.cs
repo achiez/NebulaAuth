@@ -118,6 +118,7 @@ public static partial class StartupStorage
         ThemeManager.ApplyTheme(Settings.Instance.GetTheme());
         splash.Pause();
         var window = new StorageStartupWindow();
+        LinuxStartupNotification.ApplyBeforeShow(window);
         window.Show();
         window.Activate();
         return window;
