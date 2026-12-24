@@ -4,9 +4,12 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using NebulaAuth.Converters.Background;
 using NebulaAuth.Core;
 using NebulaAuth.Core.Browser;
@@ -35,12 +38,36 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            // Support full application exit via Ctrl+Q (Cmd+Q on macOS) from any interactive window
+            InputElement.KeyDownEvent.AddClassHandler<Window>(OnWindowQuitShortcut, RoutingStrategies.Tunnel);
             // Nothing may close the app while only the splash (or no window) is shown
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             _ = StartupAsync(desktop);
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private static void OnWindowQuitShortcut(Window window, KeyEventArgs e)
+    {
+        if (e.Handled) return;
+        var commandModifiers = (window.GetPlatformSettings() ?? Current?.PlatformSettings)
+            ?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
+        if (e.KeyModifiers != commandModifiers) return;
+        // Match logical Q (respects QWERTY/AZERTY/Dvorak) and physical Q when a non-Latin layout (e.g. Cyrillic)
+        // maps the key to Key.None on X11.
+        if (e.Key != Key.Q && !(e.Key == Key.None && e.PhysicalKey == PhysicalKey.Q)) return;
+
+        if (AppHost.MainWindow != null)
+        {
+            e.Handled = true;
+            TrayManager.ExitApplication();
+        }
+        else if (window.ShowActivated)
+        {
+            e.Handled = true;
+            window.Close();
+        }
     }
 
     private void AboutMenu_Click(object? sender, EventArgs e)

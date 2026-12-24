@@ -29,6 +29,7 @@
         Keep x:Name="DialogHostInstance", its Identifier and Classes="Root" (dialog card look in Theme/Styles.axaml).
 
         Window shortcuts (code-behind, OnWindowKeyDown): Ctrl+V pastes mafiles from the clipboard, Ctrl+F focuses the search box.
+        Ctrl+Q (Cmd+Q on macOS) fully exits the application from any interactive window (App.axaml.cs).
         They are not KeyBindings: Avalonia runs KeyBindings before the focused control, so a window Ctrl+V binding would
         break paste in text boxes. The account list gestures below are written with Ctrl; code-behind switches them to
         Cmd on macOS.

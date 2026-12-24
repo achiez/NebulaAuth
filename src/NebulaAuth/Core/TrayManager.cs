@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Platform;
 using NebulaAuth.Model;
+using NebulaAuth.Utility;
 
 namespace NebulaAuth.Core;
 
@@ -139,18 +140,19 @@ public static class TrayManager
         }
     }
 
-    private static void ExitApplication()
+    public static void ExitApplication()
     {
-        if (!Init) return;
         if (StorageOperationLock.IsBusy)
         {
-            ShowMainWindow();
+            if (Init) RestoreMainWindow();
             SnackbarController.SendSnackbar(StorageOperationLock.BusyMessage);
             return;
         }
 
+        // Main window is still reachable here so a readable clipboard copy can be cleared before shutdown
+        DecryptedMafileClipboard.OnAppExit();
         // The icon is registered in TrayIcon.Icons of the application, Avalonia disposes it on exit
-        _trayIcon.IsVisible = false;
+        if (Init) _trayIcon.IsVisible = false;
         AppHost.Shutdown();
     }
 }
